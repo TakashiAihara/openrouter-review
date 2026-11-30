@@ -1,12 +1,16 @@
 # openrouter-review
 
-A reusable GitHub Actions workflow that reviews each pull request with [opencode](https://github.com/anomalyco/opencode) on an [OpenRouter](https://openrouter.ai/) model and posts the review as one comment in Japanese.
+A reusable GitHub Actions workflow that reviews each pull request with [opencode](https://github.com/anomalyco/opencode) on an [OpenRouter](https://openrouter.ai/) model and posts its findings in Japanese as one pull request review, with a comment on each line it is about.
 
 - The calling repository names the model; there is no default. Every request is sent with `data_collection: deny`, so OpenRouter refuses it rather than route it to a provider that may train on it.
-- The agent can only read: it runs as opencode's `plan` agent with no shell, no file edits, no web fetch or search, and no paths outside the repository except the PR's diff, which a step writes beforehand. The repository's own opencode config (`opencode.json`, `.opencode/`) is not loaded, so a PR cannot widen these.
-- Drafts are reviewed too. The latest of a burst of pushes gets a new review (earlier runs are cancelled); an earlier comment is not edited.
+- The agent can only read: it runs as opencode's `plan` agent with no shell, no file edits, no web fetch or search, and no paths outside the repository except the PR's diff, title and description and the review instructions for its paths, which steps write beforehand. The repository's own opencode config (`opencode.json`, `.opencode/`) is not loaded, so a PR cannot widen these.
+- A finding on a line of the pull request's diff becomes an inline comment. A finding on any other line is listed in the review's body, because GitHub refuses a whole review over one comment outside the diff. A run with no findings posts no review.
+- One comment per pull request and model says what the last run did (the reviewed commit and no findings, or how many). Every run that gets as far as posting rewrites that comment, so it does not grow with the pushes; a run that fails earlier (opencode itself failing, a timeout) leaves it at the commit it names. The same line is in the run's summary.
+- Every push reviews the whole pull request again. A finding is dropped when the same model already commented on that line (and the comment is not outdated), or listed that line in an earlier review's body and the line is still outside the diff, so a push does not repeat the earlier review. Only comments and reviews posted by the workflow itself (`github-actions[bot]`) count. When GitHub refuses the inline comments, all the findings go in the review's body, and those lines are not posted again either. A different finding on the same line is dropped with it. Each model's reviews are told apart, so one model does not drop another's findings.
+- When the model's reply is not the list of findings the prompt asks for (free models are sometimes cut off before they answer), no review is posted and the job fails; the reply is in the job's log.
+- Drafts are reviewed too. Only the latest of a burst of pushes is reviewed (earlier runs are cancelled).
 - Each run keeps opencode's sessions (the prompt, replies, tool calls, the model's reasoning when it gives any, and subagent sessions) and log as the artifact `openrouter-review-logs` for 14 days, to tune the prompt from. opencode's own system prompt is not in it, because opencode does not save it: it is a file opencode picks by model family, and the plan-mode text it adds to the prompt is not saved either; both are in opencode's source. The repository's root `AGENTS.md` is not loaded; one in a subdirectory is attached when the agent reads a file there. opencode's log holds little: it is written in batches, and at v1.19.4 the kept file covered only the first seconds of a run. Artifacts of a public repository can be downloaded by anyone signed in to GitHub; the bundle is dropped, and the job fails, if it contains the API key or the GitHub token.
-- Pull requests from forks, and runs started by a bot, are skipped: forks and Dependabot get no secrets, and opencode refuses bot actors.
+- Pull requests from forks, and runs started by a bot, are skipped: forks and Dependabot get no secrets.
 
 This is [opencode-review](https://github.com/TakashiAihara/opencode-review) with the model provider swapped from opencode Zen to OpenRouter.
 
@@ -30,7 +34,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      issues: write
     uses: TakashiAihara/openrouter-review/.github/workflows/review.yml@main
     with:
       model: z-ai/glm-5.3-flash
@@ -68,9 +71,9 @@ reviews:
 ## Limits
 
 - OpenRouter caps free models at 20 requests a minute and 50 a day per account, or 1000 a day once the account has bought at least 10 credits ([limits](https://openrouter.ai/docs/api/reference/limits)). One review of this repository's first pull request took 15 to 18 requests with `cohere/north-mini-code:free` (runs 40321742692 and 40322027041; the agent reads files one call at a time), and every repository using the same account shares the cap. More accounts do not raise it, and the [terms](https://openrouter.ai/terms) forbid making them for that.
-- Public repositories only for now. opencode fetches the PR branch without credentials.
+- Not run on a private repository yet.
 - When a model is withdrawn, the job fails until the caller changes `model`.
-- The model reads the PR's diff and messages, so text in them can steer what the review says. With no shell and no edits, the comment is the only thing it writes.
+- The model reads the PR's diff, title and description, so text in them can steer what the review says. With no shell, no edits and no GitHub token, its reply is the only thing it writes.
 
 ## Free models tried (2026-10)
 
